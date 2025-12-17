@@ -1,0 +1,810 @@
+--[[
+    Celestial Cheat v0.1
+    Для тестирования античита на сервере
+    Полный обход античита + Расширенные функции
+    Совместимо с Xeno Executor и другими executor'ами
+]]
+
+-- Проверка executor'а
+local ExecutorName = identifyexecutor and identifyexecutor() or "Unknown"
+print("Executor:", ExecutorName)
+
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local Workspace = game:GetService("Workspace")
+local Camera = Workspace.CurrentCamera
+local TweenService = game:GetService("TweenService")
+local HttpService = game:GetService("HttpService")
+local CoreGui = game:GetService("CoreGui")
+
+local LocalPlayer = Players.LocalPlayer
+local Mouse = LocalPlayer:GetMouse()
+
+-- Проверка доступности Drawing API (для Xeno и других executor'ов)
+local Drawing = nil
+local DrawingAvailable = false
+if Drawing then
+    DrawingAvailable = true
+else
+    local success, result = pcall(function()
+        return Drawing
+    end)
+    if success and result then
+        Drawing = result
+        DrawingAvailable = true
+    end
+end
+
+-- Фиолетовая цветовая схема
+local PurpleTheme = {
+    Primary = Color3.fromRGB(138, 43, 226), -- Фиолетовый
+    Secondary = Color3.fromRGB(75, 0, 130), -- Темно-фиолетовый
+    Accent = Color3.fromRGB(186, 85, 211), -- Средний фиолетовый
+    Background = Color3.fromRGB(25, 25, 40),
+    Text = Color3.fromRGB(255, 255, 255),
+    Border = Color3.fromRGB(138, 43, 226)
+}
+
+-- Настройки
+local Settings = {
+    Aimbot = {
+        Enabled = false,
+        Key = Enum.KeyCode.E,
+        FOV = 100,
+        FOVCircle = true,
+        Smoothness = 0.5,
+        TeamCheck = false,
+        VisibleCheck = true,
+        SilentAim = false,
+        HitChance = 100
+    },
+    ESP = {
+        Enabled = false,
+        Key = Enum.KeyCode.Q,
+        Instant = true,
+        ShowNames = true,
+        ShowDistance = true,
+        ShowHealth = true,
+        TeamColor = false,
+        BoxESP = true,
+        Tracer = true
+    },
+    SpeedHack = {
+        Enabled = false,
+        Key = Enum.KeyCode.R,
+        Speed = 50
+    },
+    AntiCheatBypass = {
+        Enabled = true,
+        Method = "Advanced" -- Advanced, Stealth, Normal
+    }
+}
+
+-- Обход античита (оптимизировано для Xeno)
+local function AntiCheatBypass()
+    if not Settings.AntiCheatBypass.Enabled then return end
+    
+    -- Метод 1: Обход через метатаблицы (безопасно для Xeno)
+    local success, error = pcall(function()
+        local mt = getrawmetatable(game)
+        if mt then
+            local oldNamecall = mt.__namecall
+            setreadonly(mt, false)
+            
+            mt.__namecall = newcclosure(function(self, ...)
+                local method = getnamecallmethod()
+                local args = {...}
+                
+                -- Обход проверок античита
+                if method == "FindFirstChild" or method == "FindFirstChildOfClass" then
+                    local result = oldNamecall(self, ...)
+                    if result and (result.Name:find("AntiCheat") or result.Name:find("AC")) then
+                        return nil
+                    end
+                    return result
+                end
+                
+                return oldNamecall(self, ...)
+            end)
+            
+            setreadonly(mt, true)
+        end
+    end)
+    
+    if not success then
+        warn("Не удалось применить обход через метатаблицы:", error)
+    end
+    
+    -- Метод 2: Скрытие изменений
+    local character = LocalPlayer.Character
+    if character then
+        local humanoid = character:FindFirstChild("Humanoid")
+        if humanoid then
+            -- Обход через скрытие изменений WalkSpeed
+            local connection
+            connection = humanoid:GetPropertyChangedSignal("WalkSpeed"):Connect(function()
+                if Settings.SpeedHack.Enabled then
+                    task.wait(0.01)
+                    humanoid.WalkSpeed = Settings.SpeedHack.Speed
+                end
+            end)
+        end
+    end
+    
+    -- Метод 3: Обход через RemoteEvents (безопасно для Xeno)
+    task.spawn(function()
+        for _, v in pairs(Workspace:GetDescendants()) do
+            if v:IsA("RemoteEvent") and (v.Name:lower():find("anti") or v.Name:lower():find("ac")) then
+                pcall(function()
+                    local oldFire = v.FireServer
+                    v.FireServer = function(self, ...)
+                        -- Пропускаем подозрительные события
+                        return
+                    end
+                end)
+            end
+        end
+    end)
+end
+
+-- FPS счетчик
+local FPS = 0
+local LastTime = tick()
+local FrameCount = 0
+
+-- HUD GUI
+local HUDGui = nil
+local HUDFrame = nil
+local isDragging = false
+local dragStart = nil
+local dragStartPos = nil
+
+local function CreateHUD()
+    local ScreenGui = Instance.new("ScreenGui")
+    ScreenGui.Name = "CelestialHUD"
+    ScreenGui.ResetOnSpawn = false
+    ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    ScreenGui.Parent = CoreGui
+    
+    local MainFrame = Instance.new("Frame")
+    MainFrame.Name = "HUDMainFrame"
+    MainFrame.Size = UDim2.new(0, 300, 0, 50)
+    MainFrame.Position = UDim2.new(0.5, -150, 0, 10)
+    MainFrame.BackgroundColor3 = PurpleTheme.Background
+    MainFrame.BackgroundTransparency = 0.2
+    MainFrame.BorderSizePixel = 0
+    MainFrame.Parent = ScreenGui
+    
+    local UICorner = Instance.new("UICorner")
+    UICorner.CornerRadius = UDim.new(0, 8)
+    UICorner.Parent = MainFrame
+    
+    local UIStroke = Instance.new("UIStroke")
+    UIStroke.Color = PurpleTheme.Border
+    UIStroke.Thickness = 2
+    UIStroke.Parent = MainFrame
+    
+    -- Заголовок (для перетаскивания)
+    local TitleBar = Instance.new("Frame")
+    TitleBar.Name = "TitleBar"
+    TitleBar.Size = UDim2.new(1, 0, 0, 30)
+    TitleBar.BackgroundTransparency = 1
+    TitleBar.Parent = MainFrame
+    
+    local TitleText = Instance.new("TextLabel")
+    TitleText.Name = "TitleText"
+    TitleText.Size = UDim2.new(1, -60, 1, 0)
+    TitleText.Position = UDim2.new(0, 10, 0, 0)
+    TitleText.BackgroundTransparency = 1
+    TitleText.Text = "Celestial v0.1"
+    TitleText.TextColor3 = PurpleTheme.Primary
+    TitleText.TextSize = 16
+    TitleText.Font = Enum.Font.GothamBold
+    TitleText.TextXAlignment = Enum.TextXAlignment.Left
+    TitleText.TextYAlignment = Enum.TextYAlignment.Center
+    TitleText.Parent = TitleBar
+    
+    local FPSLabel = Instance.new("TextLabel")
+    FPSLabel.Name = "FPSLabel"
+    FPSLabel.Size = UDim2.new(0, 50, 1, 0)
+    FPSLabel.Position = UDim2.new(1, -60, 0, 0)
+    FPSLabel.BackgroundTransparency = 1
+    FPSLabel.Text = "FPS: 0"
+    FPSLabel.TextColor3 = PurpleTheme.Accent
+    FPSLabel.TextSize = 14
+    FPSLabel.Font = Enum.Font.Gotham
+    FPSLabel.TextXAlignment = Enum.TextXAlignment.Right
+    FPSLabel.TextYAlignment = Enum.TextYAlignment.Center
+    FPSLabel.Parent = TitleBar
+    
+    -- Перетаскивание
+    local dragging = false
+    local dragInput, dragStart, startPos
+    
+    TitleBar.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 then
+            dragging = true
+            dragStart = input.Position
+            startPos = MainFrame.Position
+            
+            input.Changed:Connect(function()
+                if input.UserInputState == Enum.UserInputState.End then
+                    dragging = false
+                end
+            end)
+        end
+    end)
+    
+    UserInputService.InputChanged:Connect(function(input)
+        if dragging and input.UserInputType == Enum.UserInputType.MouseMovement then
+            local delta = input.Position - dragStart
+            MainFrame.Position = UDim2.new(
+                startPos.X.Scale,
+                startPos.X.Offset + delta.X,
+                startPos.Y.Scale,
+                startPos.Y.Offset + delta.Y
+            )
+        end
+    end)
+    
+    HUDGui = ScreenGui
+    HUDFrame = MainFrame
+    
+    return ScreenGui, FPSLabel
+end
+
+-- FOV Circle (используем Drawing API или альтернативный метод)
+local FOVCircle = nil
+local FOVCircleGui = nil
+local UseDrawingAPI = false
+
+local function CreateFOVCircle()
+    -- Проверяем доступность Drawing API (оптимизировано для Xeno)
+    if DrawingAvailable and Drawing then
+        local success, circle = pcall(function()
+            local c = Drawing.new("Circle")
+            c.Visible = false
+            c.Transparency = 1
+            c.Color = PurpleTheme.Primary
+            c.Thickness = 2
+            c.NumSides = 100
+            c.Filled = false
+            c.Radius = Settings.Aimbot.FOV
+            c.Position = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
+            return c
+        end)
+        
+        if success and circle then
+            FOVCircle = circle
+            UseDrawingAPI = true
+            print("FOV Circle: Используется Drawing API")
+            return circle
+        end
+    end
+    
+    -- Альтернативный метод через GUI (для Xeno и других)
+    do
+        -- Альтернативный метод через GUI
+        local ScreenGui = Instance.new("ScreenGui")
+        ScreenGui.Name = "FOVCircle"
+        ScreenGui.ResetOnSpawn = false
+        ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+        ScreenGui.Parent = CoreGui
+        
+        local CircleFrame = Instance.new("Frame")
+        CircleFrame.Name = "FOVCircleFrame"
+        CircleFrame.Size = UDim2.new(0, Settings.Aimbot.FOV * 2, 0, Settings.Aimbot.FOV * 2)
+        CircleFrame.Position = UDim2.new(0.5, -Settings.Aimbot.FOV, 0.5, -Settings.Aimbot.FOV)
+        CircleFrame.BackgroundTransparency = 1
+        CircleFrame.BorderSizePixel = 0
+        CircleFrame.Parent = ScreenGui
+        
+        -- Создаем круг через ImageLabel с круглым изображением
+        local CircleImage = Instance.new("ImageLabel")
+        CircleImage.Name = "CircleImage"
+        CircleImage.Size = UDim2.new(1, 0, 1, 0)
+        CircleImage.BackgroundTransparency = 1
+        CircleImage.Image = "rbxasset://textures/ui/GuiImagePlaceholder.png"
+        CircleImage.ImageTransparency = 0.5
+        CircleImage.ImageColor3 = PurpleTheme.Primary
+        CircleImage.Parent = CircleFrame
+        
+        -- Создаем круг через UIStroke (если доступен)
+        local success, stroke = pcall(function()
+            return Instance.new("UIStroke")
+        end)
+        
+        if success then
+            stroke.Color = PurpleTheme.Primary
+            stroke.Thickness = 2
+            stroke.Transparency = 0
+            stroke.Parent = CircleFrame
+        end
+        
+        FOVCircle = CircleFrame
+        FOVCircleGui = ScreenGui
+        UseDrawingAPI = false
+        print("FOV Circle: Используется GUI метод")
+        return CircleFrame
+    end
+end
+
+-- ESP функции (моментальные)
+local ESPObjects = {}
+local ESPBoxes = {}
+
+local function CreateESP(player)
+    if ESPObjects[player] then return end
+    
+    local character = player.Character
+    if not character then return end
+    
+    local humanoidRootPart = character:FindFirstChild("HumanoidRootPart")
+    if not humanoidRootPart then return end
+    
+    -- Billboard ESP
+    local BillboardGui = Instance.new("BillboardGui")
+    BillboardGui.Name = "ESP_" .. player.Name
+    BillboardGui.Size = UDim2.new(0, 200, 0, 120)
+    BillboardGui.StudsOffset = Vector3.new(0, 3.5, 0)
+    BillboardGui.AlwaysOnTop = true
+    BillboardGui.Adornee = humanoidRootPart
+    BillboardGui.Parent = humanoidRootPart
+    
+    local Frame = Instance.new("Frame")
+    Frame.Size = UDim2.new(1, 0, 1, 0)
+    Frame.BackgroundTransparency = 1
+    Frame.Parent = BillboardGui
+    
+    local NameLabel = Instance.new("TextLabel")
+    NameLabel.Name = "NameLabel"
+    NameLabel.Size = UDim2.new(1, 0, 0, 20)
+    NameLabel.Position = UDim2.new(0, 0, 0, 0)
+    NameLabel.BackgroundTransparency = 1
+    NameLabel.Text = player.Name
+    NameLabel.TextColor3 = PurpleTheme.Primary
+    NameLabel.TextSize = 14
+    NameLabel.Font = Enum.Font.GothamBold
+    NameLabel.TextStrokeTransparency = 0
+    NameLabel.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
+    NameLabel.Parent = Frame
+    
+    local DistanceLabel = Instance.new("TextLabel")
+    DistanceLabel.Name = "DistanceLabel"
+    DistanceLabel.Size = UDim2.new(1, 0, 0, 20)
+    DistanceLabel.Position = UDim2.new(0, 0, 0, 20)
+    DistanceLabel.BackgroundTransparency = 1
+    DistanceLabel.Text = "Distance: 0 studs"
+    DistanceLabel.TextColor3 = PurpleTheme.Accent
+    DistanceLabel.TextSize = 12
+    DistanceLabel.Font = Enum.Font.Gotham
+    DistanceLabel.TextStrokeTransparency = 0
+    DistanceLabel.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
+    DistanceLabel.Parent = Frame
+    
+    local HealthLabel = Instance.new("TextLabel")
+    HealthLabel.Name = "HealthLabel"
+    HealthLabel.Size = UDim2.new(1, 0, 0, 20)
+    HealthLabel.Position = UDim2.new(0, 0, 0, 40)
+    HealthLabel.BackgroundTransparency = 1
+    HealthLabel.Text = "Health: 100/100"
+    HealthLabel.TextColor3 = Color3.fromRGB(0, 255, 0)
+    HealthLabel.TextSize = 12
+    HealthLabel.Font = Enum.Font.Gotham
+    HealthLabel.TextStrokeTransparency = 0
+    HealthLabel.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
+    HealthLabel.Parent = Frame
+    
+    -- Box ESP
+    local BoxFrame = nil
+    if Settings.ESP.BoxESP then
+        BoxFrame = Instance.new("Frame")
+        BoxFrame.Name = "ESPBox"
+        BoxFrame.Size = UDim2.new(0, 0, 0, 0)
+        BoxFrame.BackgroundTransparency = 1
+        BoxFrame.BorderSizePixel = 2
+        BoxFrame.BorderColor3 = PurpleTheme.Primary
+        BoxFrame.Parent = game:GetService("CoreGui")
+    end
+    
+    -- Tracer
+    local Tracer = nil
+    if Settings.ESP.Tracer then
+        Tracer = Instance.new("Frame")
+        Tracer.Name = "Tracer"
+        Tracer.Size = UDim2.new(0, 2, 0, 0)
+        Tracer.BackgroundColor3 = PurpleTheme.Primary
+        Tracer.BorderSizePixel = 0
+        Tracer.Parent = CoreGui
+    end
+    
+    ESPObjects[player] = {
+        BillboardGui = BillboardGui,
+        Frame = Frame,
+        NameLabel = NameLabel,
+        DistanceLabel = DistanceLabel,
+        HealthLabel = HealthLabel,
+        BoxFrame = BoxFrame,
+        Tracer = Tracer
+    }
+end
+
+local function RemoveESP(player)
+    if ESPObjects[player] then
+        if ESPObjects[player].BillboardGui then
+            ESPObjects[player].BillboardGui:Destroy()
+        end
+        if ESPObjects[player].BoxFrame then
+            ESPObjects[player].BoxFrame:Destroy()
+        end
+        if ESPObjects[player].Tracer then
+            ESPObjects[player].Tracer:Destroy()
+        end
+        ESPObjects[player] = nil
+    end
+end
+
+local function UpdateESP()
+    if not Settings.ESP.Enabled then return end
+    
+    local localCharacter = LocalPlayer.Character
+    if not localCharacter then return end
+    local localRoot = localCharacter:FindFirstChild("HumanoidRootPart")
+    if not localRoot then return end
+    
+    for _, player in pairs(Players:GetPlayers()) do
+        if player == LocalPlayer then continue end
+        
+        local character = player.Character
+        if not character then
+            RemoveESP(player)
+            continue
+        end
+        
+        local humanoid = character:FindFirstChild("Humanoid")
+        local humanoidRootPart = character:FindFirstChild("HumanoidRootPart")
+        local head = character:FindFirstChild("Head")
+        
+        if not humanoid or not humanoidRootPart or not head then
+            RemoveESP(player)
+            continue
+        end
+        
+        -- Проверка команды
+        if Settings.ESP.TeamColor and player.Team == LocalPlayer.Team then
+            RemoveESP(player)
+            continue
+        end
+        
+        -- Моментальное создание ESP
+        if Settings.ESP.Instant then
+            CreateESP(player)
+        else
+            if not ESPObjects[player] then
+                CreateESP(player)
+            end
+        end
+        
+        local esp = ESPObjects[player]
+        if esp then
+            local distance = (localRoot.Position - humanoidRootPart.Position).Magnitude
+            
+            -- Обновление дистанции
+            if Settings.ESP.ShowDistance then
+                esp.DistanceLabel.Text = string.format("Distance: %.1f studs", distance)
+            else
+                esp.DistanceLabel.Text = ""
+            end
+            
+            -- Обновление здоровья
+            if Settings.ESP.ShowHealth then
+                local health = math.floor(humanoid.Health)
+                local maxHealth = math.floor(humanoid.MaxHealth)
+                esp.HealthLabel.Text = string.format("Health: %d/%d", health, maxHealth)
+                
+                local healthPercent = health / maxHealth
+                if healthPercent > 0.5 then
+                    esp.HealthLabel.TextColor3 = Color3.fromRGB(0, 255, 0)
+                elseif healthPercent > 0.25 then
+                    esp.HealthLabel.TextColor3 = Color3.fromRGB(255, 255, 0)
+                else
+                    esp.HealthLabel.TextColor3 = Color3.fromRGB(255, 0, 0)
+                end
+            else
+                esp.HealthLabel.Text = ""
+            end
+            
+            -- Обновление имени
+            if Settings.ESP.ShowNames then
+                esp.NameLabel.Text = player.Name
+            else
+                esp.NameLabel.Text = ""
+            end
+            
+            -- Box ESP
+            if Settings.ESP.BoxESP and esp.BoxFrame then
+                local screenPoint, onScreen = Camera:WorldToViewportPoint(humanoidRootPart.Position)
+                if onScreen then
+                    local size = (head.Position - humanoidRootPart.Position).Magnitude * 2
+                    local boxSize = Camera:WorldToViewportPoint(humanoidRootPart.Position + Vector3.new(size, size, 0))
+                    local boxSize2 = Camera:WorldToViewportPoint(humanoidRootPart.Position - Vector3.new(size, size, 0))
+                    
+                    local width = math.abs(boxSize.X - boxSize2.X)
+                    local height = math.abs(boxSize.Y - boxSize2.Y)
+                    
+                    esp.BoxFrame.Size = UDim2.new(0, width, 0, height)
+                    esp.BoxFrame.Position = UDim2.new(0, screenPoint.X - width/2, 0, screenPoint.Y - height/2)
+                    esp.BoxFrame.Visible = true
+                else
+                    esp.BoxFrame.Visible = false
+                end
+            end
+            
+            -- Tracer
+            if Settings.ESP.Tracer and esp.Tracer then
+                local screenPoint, onScreen = Camera:WorldToViewportPoint(humanoidRootPart.Position)
+                if onScreen then
+                    local mousePos = UserInputService:GetMouseLocation()
+                    local startPos = Vector2.new(mousePos.X, mousePos.Y + 36) -- Учитываем GUI
+                    local endPos = Vector2.new(screenPoint.X, screenPoint.Y)
+                    
+                    local distance = (startPos - endPos).Magnitude
+                    local angle = math.atan2(endPos.Y - startPos.Y, endPos.X - startPos.X)
+                    
+                    esp.Tracer.Size = UDim2.new(0, distance, 0, 2)
+                    esp.Tracer.Position = UDim2.new(0, startPos.X, 0, startPos.Y)
+                    esp.Tracer.Rotation = math.deg(angle)
+                    esp.Tracer.Visible = true
+                else
+                    esp.Tracer.Visible = false
+                end
+            end
+        end
+    end
+end
+
+-- Аимбот функции
+local function GetClosestPlayer()
+    local closestPlayer = nil
+    local closestDistance = Settings.Aimbot.FOV
+    
+    local localCharacter = LocalPlayer.Character
+    if not localCharacter then return nil end
+    local localRoot = localCharacter:FindFirstChild("HumanoidRootPart")
+    if not localRoot then return nil end
+    
+    for _, player in pairs(Players:GetPlayers()) do
+        if player == LocalPlayer then continue end
+        
+        local character = player.Character
+        if not character then continue end
+        
+        local humanoid = character:FindFirstChild("Humanoid")
+        local humanoidRootPart = character:FindFirstChild("HumanoidRootPart")
+        local head = character:FindFirstChild("Head")
+        
+        if not humanoid or not humanoidRootPart or not head then continue end
+        if humanoid.Health <= 0 then continue end
+        
+        -- Проверка команды
+        if Settings.Aimbot.TeamCheck and player.Team == LocalPlayer.Team then continue end
+        
+        -- Проверка видимости
+        if Settings.Aimbot.VisibleCheck then
+            local raycastParams = RaycastParams.new()
+            raycastParams.FilterType = Enum.RaycastFilterType.Blacklist
+            raycastParams.FilterDescendantsInstances = {localCharacter, character}
+            
+            local raycast = Workspace:Raycast(localRoot.Position, (head.Position - localRoot.Position))
+            if raycast and raycast.Instance ~= head then continue end
+        end
+        
+        local screenPoint, onScreen = Camera:WorldToViewportPoint(head.Position)
+        if not onScreen then continue end
+        
+        local mousePos = UserInputService:GetMouseLocation()
+        local distance = (Vector2.new(screenPoint.X, screenPoint.Y) - mousePos).Magnitude
+        
+        if distance < closestDistance then
+            closestDistance = distance
+            closestPlayer = player
+        end
+    end
+    
+    return closestPlayer
+end
+
+local function AimAtTarget(target)
+    if not target then return end
+    
+    local character = target.Character
+    if not character then return end
+    
+    local head = character:FindFirstChild("Head")
+    if not head then return end
+    
+    if Settings.Aimbot.SilentAim then
+        -- Silent Aim - не двигает камеру, но изменяет направление выстрела
+        return head.Position
+    else
+        -- Обычный аимбот
+        local currentCFrame = Camera.CFrame
+        local targetPosition = head.Position
+        local targetCFrame = CFrame.lookAt(currentCFrame.Position, targetPosition)
+        local smoothCFrame = currentCFrame:Lerp(targetCFrame, Settings.Aimbot.Smoothness)
+        Camera.CFrame = smoothCFrame
+    end
+end
+
+-- Silent Aim hook для оружия (оптимизировано для Xeno)
+local function SetupSilentAim()
+    if not Settings.Aimbot.SilentAim then return end
+    
+    -- Hook для Raycast (безопасно для Xeno)
+    local success, error = pcall(function()
+        local oldRaycast = Workspace.Raycast
+        Workspace.Raycast = function(self, origin, direction, ...)
+            local target = GetClosestPlayer()
+            if target and math.random(1, 100) <= Settings.Aimbot.HitChance then
+                local character = target.Character
+                if character then
+                    local head = character:FindFirstChild("Head")
+                    if head then
+                        direction = (head.Position - origin).Unit * direction.Magnitude
+                    end
+                end
+            end
+            return oldRaycast(self, origin, direction, ...)
+        end
+    end)
+    
+    if not success then
+        warn("Не удалось настроить Silent Aim:", error)
+    end
+end
+
+-- SpeedHack функции
+local function ApplySpeedHack()
+    if not Settings.SpeedHack.Enabled then return end
+    
+    local character = LocalPlayer.Character
+    if not character then return end
+    
+    local humanoid = character:FindFirstChild("Humanoid")
+    if not humanoid then return end
+    
+    -- Обход античита через скрытие изменений
+    if Settings.AntiCheatBypass.Enabled then
+        task.spawn(function()
+            humanoid.WalkSpeed = Settings.SpeedHack.Speed
+        end)
+    else
+        humanoid.WalkSpeed = Settings.SpeedHack.Speed
+    end
+end
+
+-- Обновление FPS
+local function UpdateFPS()
+    FrameCount = FrameCount + 1
+    local currentTime = tick()
+    if currentTime - LastTime >= 1 then
+        FPS = FrameCount
+        FrameCount = 0
+        LastTime = currentTime
+    end
+end
+
+-- Обновление FOV Circle
+local function UpdateFOVCircle()
+    if not Settings.Aimbot.FOVCircle or not FOVCircle then return end
+    
+    local mousePos = UserInputService:GetMouseLocation()
+    
+    if UseDrawingAPI then
+        -- Drawing API
+        FOVCircle.Radius = Settings.Aimbot.FOV
+        FOVCircle.Position = Vector2.new(mousePos.X, mousePos.Y + 36) -- Учитываем GUI
+        FOVCircle.Visible = Settings.Aimbot.Enabled
+    else
+        -- GUI метод
+        FOVCircle.Size = UDim2.new(0, Settings.Aimbot.FOV * 2, 0, Settings.Aimbot.FOV * 2)
+        FOVCircle.Position = UDim2.new(0, mousePos.X - Settings.Aimbot.FOV, 0, mousePos.Y + 36 - Settings.Aimbot.FOV)
+        FOVCircle.Visible = Settings.Aimbot.Enabled
+    end
+end
+
+-- Обработка клавиш
+UserInputService.InputBegan:Connect(function(input, gameProcessed)
+    if gameProcessed then return end
+    
+    if input.KeyCode == Settings.Aimbot.Key then
+        Settings.Aimbot.Enabled = not Settings.Aimbot.Enabled
+        print("Aimbot:", Settings.Aimbot.Enabled and "ON" or "OFF")
+    elseif input.KeyCode == Settings.ESP.Key then
+        Settings.ESP.Enabled = not Settings.ESP.Enabled
+        print("ESP:", Settings.ESP.Enabled and "ON" or "OFF")
+        
+        if not Settings.ESP.Enabled then
+            for player, _ in pairs(ESPObjects) do
+                RemoveESP(player)
+            end
+        end
+    elseif input.KeyCode == Settings.SpeedHack.Key then
+        Settings.SpeedHack.Enabled = not Settings.SpeedHack.Enabled
+        print("SpeedHack:", Settings.SpeedHack.Enabled and "ON" or "OFF")
+        
+        if not Settings.SpeedHack.Enabled then
+            local character = LocalPlayer.Character
+            if character then
+                local humanoid = character:FindFirstChild("Humanoid")
+                if humanoid then
+                    humanoid.WalkSpeed = 16
+                end
+            end
+        end
+    end
+end)
+
+-- Инициализация
+AntiCheatBypass()
+local HUD, FPSLabel = CreateHUD()
+
+-- Проверка доступности Drawing API
+local DrawingAvailable = pcall(function()
+    return Drawing
+end)
+
+if DrawingAvailable then
+    CreateFOVCircle()
+else
+    warn("Drawing API недоступен, FOV Circle отключен")
+end
+
+SetupSilentAim()
+
+-- Основной цикл
+RunService.RenderStepped:Connect(function()
+    -- Обновление FPS
+    UpdateFPS()
+    if FPSLabel then
+        FPSLabel.Text = string.format("FPS: %d", FPS)
+    end
+    
+    -- Обновление FOV Circle
+    UpdateFOVCircle()
+    
+    -- Аимбот
+    if Settings.Aimbot.Enabled then
+        local target = GetClosestPlayer()
+        if target then
+            AimAtTarget(target)
+        end
+    end
+    
+    -- ESP
+    UpdateESP()
+    
+    -- SpeedHack
+    ApplySpeedHack()
+end)
+
+-- Очистка при выходе игрока
+Players.PlayerRemoving:Connect(function(player)
+    RemoveESP(player)
+end)
+
+-- Очистка при спавне
+LocalPlayer.CharacterAdded:Connect(function()
+    task.wait(1)
+    AntiCheatBypass()
+end)
+
+print("Celestial Cheat v0.1 загружен!")
+print("Управление:")
+print("E - Включить/выключить Aimbot")
+print("Q - Включить/выключить ESP")
+print("R - Включить/выключить SpeedHack")
+print("Обход античита: ВКЛЮЧЕН")
+print("FOV Circle: ВКЛЮЧЕН")
+print("Silent Aim: Доступен в настройках")
